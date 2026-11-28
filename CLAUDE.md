@@ -11,7 +11,7 @@ pytest -q
 
 ## Environment
 - `SUPABASE_URL`: Supabase project URL.
-- `SUPABASE_SERVICE_ROLE_KEY`: server-side key; keep secret.
+- `SUPABASE_KEY`: server-side Supabase secret (`sb_secret_...`) or legacy `service_role` key; keep secret. `.env.example` lists required local variables.
 - `CORS_ORIGINS`: comma-separated exact allowed browser origins.
 - `SESSION_TOKENS_JSON`: temporary JSON map of bearer tokens to user UUIDs (example: `{"dev-token":"00000000-0000-4000-8000-000000000001"}`). Stub only until sign-in is specified.
 - `PORT`: optional local deployment port.

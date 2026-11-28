@@ -44,7 +44,13 @@ def create_app():
   key=request.headers.get("Idempotency-Key","").strip()
   return bool(key and len(key)<=128)
  @app.get("/api/health")
- def health():return respond("OK",{"status":"ok"})
+ def health():
+  try:
+   get_db().select("barangays",{"is_active":"eq.true","archived_at":"is.null"},"barangay_uuid",1)
+   return respond("OK",{"status":"ok"})
+  except Exception:
+   log.exception("Health database check failed")
+   return respond("UPSTREAM_ERROR",status=502)
  @app.get("/api/listings")
  def get_listings():
   pg=page()

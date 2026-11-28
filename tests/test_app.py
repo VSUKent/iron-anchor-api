@@ -33,10 +33,11 @@ def client(monkeypatch):
  return app.test_client(),app.config["DB"]
 
 def test_health_has_standard_envelope(client):
- c,_=client; r=c.get("/api/health")
+ c,db=client; r=c.get("/api/health")
  assert r.status_code==200
  assert set(r.json)=={"data","feedback"}
  assert r.json["feedback"]["opCode"]=="IA-000"
+ assert db.calls[0][:2]==("select","barangays")
 
 def test_public_list_is_paginated_and_uses_public_view(client):
  c,db=client; r=c.get("/api/listings?limit=15&offset=10")

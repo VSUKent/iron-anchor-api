@@ -10,8 +10,7 @@ from typing import Any
 
 import httpx
 from dotenv import load_dotenv
-from supabase import Client, RetryPolicy
-from supabase.httpx import create_client
+from supabase import Client, ClientOptions, create_client
 
 load_dotenv()
 
@@ -82,11 +81,11 @@ def get_supabase(require_server_key: bool = False) -> Client:
                 http2=False,
                 timeout=httpx.Timeout(1.5),
             )
-            client = create_client(
-                url,
-                key,
-                http_client=http_client,
-                retry=RetryPolicy(max_retries=0),
+            options = ClientOptions(
+                httpx_client=http_client,
+                postgrest_client_retry=False,
+                postgrest_client_timeout=1.5,
             )
+            client = create_client(url, key, options=options)
             _CLIENTS[cache_key] = client
         return client

@@ -44,7 +44,7 @@ def test_working_connection_uses_mocked_supabase_client(monkeypatch):
     fake_client = object()
     created = []
 
-    def create_client(url, key, **options):
+    def create_client(url, key, options):
         created.append((url, key, options))
         return fake_client
 
@@ -54,4 +54,5 @@ def test_working_connection_uses_mocked_supabase_client(monkeypatch):
     assert get_supabase(require_server_key=True) is fake_client
     assert len(created) == 1
     assert created[0][:2] == ("https://db.example", "sb_secret_server")
-    assert created[0][2]["retry"].max_retries == 0
+    assert created[0][2].postgrest_client_retry is False
+    assert created[0][2].postgrest_client_timeout == 1.5

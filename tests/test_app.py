@@ -74,3 +74,39 @@ def test_cors_is_only_granted_for_allow_list(monkeypatch,client):
  denied=c.get("/api/health",headers={"Origin":"https://other.example"})
  assert allowed.headers["Access-Control-Allow-Origin"]=="https://client.example"
  assert "Access-Control-Allow-Origin" not in denied.headers
+
+
+def test_proxy_key_is_open_locally_when_unset(monkeypatch,client):
+ c,_=client
+ monkeypatch.delenv("CODE_NAME_WEB_PROXY_KEY",raising=False)
+ monkeypatch.delenv("VERCEL_ENV",raising=False)
+ assert c.get("/api/listings").status_code==200
+
+@pytest.mark.parametrize("provided,expected", [(None,"secret"),("wrong","secret"),("secret","secret")])
+def test_proxy_key_guard_on_vercel(monkeypatch,client,provided,expected):
+ c,_=client
+ monkeypatch.setenv("VERCEL_ENV","production")
+ monkeypatch.setenv("CODE_NAME_WEB_PROXY_KEY",expected)
+ headers={}
+ if provided is not None: headers["X-Code-Name-Web-Proxy-Key"]=provided
+ response=c.get("/api/listings",headers=headers)
+ if provided==expected:
+  assert response.status_code==200
+ else:
+  assert response.status_code==403
+  assert response.json["feedback"]["opCode"]!="IA-401"
+  assert response.json["feedback"]["message"]=="This request is not available."
+
+def test_api_proxy_key_is_added_to_all_responses(monkeypatch,client):
+ c,_=client
+ monkeypatch.setenv("CODE_NAME_API_PROXY_KEY","api-secret")
+ assert c.get("/api/listings").headers["X-Code-Name-Api-Proxy-Key"]=="api-secret"
+
+
+def test_proxy_key_missing_on_vercel_fails_closed(monkeypatch,client):
+ c,_=client
+ monkeypatch.setenv("VERCEL_ENV","production")
+ monkeypatch.delenv("CODE_NAME_WEB_PROXY_KEY",raising=False)
+ response=c.get("/api/listings")
+ assert response.status_code==403
+ assert response.json["feedback"]["opCode"]=="IA-403"

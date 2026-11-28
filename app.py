@@ -1,4 +1,4 @@
-import logging, os
+import hmac, logging, os
 from datetime import datetime, timezone
 from flask import Flask, request, g
 from iron_anchor.auth import login_required, role_required, user
@@ -19,8 +19,17 @@ def create_app():
  def cors_preflight():
   if request.method=="OPTIONS":
    return respond("OK",data=None)
+ @app.before_request
+ def require_web_proxy_key():
+  if not request.path.startswith("/api/"):
+   return None
+  expected=os.getenv("CODE_NAME_WEB_PROXY_KEY", "")
+  provided=request.headers.get("X-Code-Name-Web-Proxy-Key", "")
+  if (not expected and os.getenv("VERCEL_ENV")) or (expected and not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))):
+   return respond("FORBIDDEN",status=403,message="This request is not available.")
  @app.after_request
  def cors_headers(resp):
+  resp.headers["X-Code-Name-Api-Proxy-Key"]=os.getenv("CODE_NAME_API_PROXY_KEY", "")
   origin=request.headers.get("Origin")
   allowed={x.strip() for x in os.getenv("CORS_ORIGINS","").split(",") if x.strip()}
   if origin in allowed:

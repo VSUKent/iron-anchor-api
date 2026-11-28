@@ -4,27 +4,60 @@ from app import create_app
 
 class FakeDB:
  def __init__(self):self.calls=[];self.tables={}
+ def _matches(self,row,key,value):
+  if key=="or":
+   expr=value.strip().strip("()")
+   clauses=expr.split(",")
+   return any(self._matches(row,*clause.split(".",2)[::2]) for clause in clauses if clause.count(".")>=2)
+  if value.startswith("in.("):
+   values=value[4:-1].split(",")
+   return str(row.get(key)) in values
+  if value.startswith("eq."):
+   actual=row.get(key); expected=value[3:]
+   if isinstance(actual,bool):return str(actual).lower()==expected.lower()
+   return str(actual)==expected
+  if value=="is.null":return row.get(key) is None
+  if value=="not.is.null":return row.get(key) is not None
+  if value.startswith("gte."):return str(row.get(key,""))>=value[4:]
+  if value.startswith("gt."):return str(row.get(key,""))>value[3:]
+  return str(row.get(key))==value
  def select(self,table,filters=None,columns="*",limit=20,offset=0,order=None):
   self.calls.append(("select",table,filters,limit,offset))
   if table=="public_listing_search":return [{"listing_uuid":"abc","title":"Farm","verification_status":"unverified"}]
-  rows=self.tables.get(table,[])
-  if filters:
-   for key,value in filters.items():
-    if key=="archived_at":continue
-    expected=value[3:] if value.startswith("eq.") else value
-    rows=[r for r in rows if str(r.get(key))==expected]
-  return rows[:limit]
+  rows=list(self.tables.get(table,[]))
+  if filters:rows=[row for row in rows if all(self._matches(row,key,value) for key,value in filters.items())]
+  if order:
+   column,_,direction=order.partition(".");rows.sort(key=lambda row:row.get(column) or "",reverse=direction.lower()=="desc")
+  return rows[offset:offset+limit]
+ def count(self,table,filters=None):return len(self.select(table,filters,limit=100000))
+ def rpc(self,name,params=None):
+  self.calls.append(("rpc",name,params))
+  if name=="get_admin_platform_metrics":return [{"metric":"active_listings","metric_value":None}]
+  return []
  def insert(self,table,rows,conflict=None):
   self.calls.append(("insert",table,rows,conflict))
-  values=rows if isinstance(rows,list) else [rows]
-  existing=self.tables.setdefault(table,[])
-  fresh=[]
+  values=rows if isinstance(rows,list) else [rows];existing=self.tables.setdefault(table,[]);fresh=[]
   for row in values:
    if conflict and any(old.get(conflict)==row.get(conflict) for old in existing):continue
-   existing.append(row);fresh.append(row)
+   existing.append(dict(row));fresh.append(dict(row))
   return fresh
- def update(self,*args,**kwargs):self.calls.append(("update",args,kwargs));return []
+ def update(self,table,filters,body):
+  self.calls.append(("update",table,filters,body));changed=[]
+  for row in self.tables.setdefault(table,[]):
+   if all(self._matches(row,key,value) for key,value in (filters or {}).items()):
+    row.update(body);changed.append(dict(row))
+  return changed
  def delete(self,*args,**kwargs):self.calls.append(("delete",args,kwargs));return []
+ def sync_upsert(self,table,pk,insert_columns,update_columns,rows):
+  results=[];existing=self.tables.setdefault(table,[])
+  for row in rows:
+   current=next((item for item in existing if item.get(pk)==row.get(pk)),None)
+   if current is None:
+    current=dict(row);existing.append(current)
+   else:
+    current.update({key:row[key] for key in update_columns if key in row})
+   results.append({"outcome":"synced","row_data":dict(current)})
+  return results
 
 @pytest.fixture
 def client(monkeypatch):
@@ -87,7 +120,7 @@ def test_proxy_key_guard_on_vercel(monkeypatch,client,provided,expected):
  c,_=client
  monkeypatch.setenv("VERCEL_ENV","production")
  monkeypatch.setenv("CODE_NAME_WEB_PROXY_KEY",expected)
- headers={}
+ headers={"Origin":"https://web.example"}
  if provided is not None: headers["X-Code-Name-Web-Proxy-Key"]=provided
  response=c.get("/api/listings",headers=headers)
  if provided==expected:
@@ -107,6 +140,14 @@ def test_proxy_key_missing_on_vercel_fails_closed(monkeypatch,client):
  c,_=client
  monkeypatch.setenv("VERCEL_ENV","production")
  monkeypatch.delenv("CODE_NAME_WEB_PROXY_KEY",raising=False)
- response=c.get("/api/listings")
+ response=c.get("/api/listings",headers={"Origin":"https://web.example"})
  assert response.status_code==403
  assert response.json["feedback"]["opCode"]=="IA-403"
+
+
+def test_native_api_request_does_not_need_browser_proxy_key_on_vercel(monkeypatch,client):
+ c,_=client
+ monkeypatch.setenv("VERCEL_ENV","production")
+ monkeypatch.delenv("CODE_NAME_WEB_PROXY_KEY",raising=False)
+ response=c.get("/api/listings",headers={"Authorization":"Bearer test-token"})
+ assert response.status_code==200

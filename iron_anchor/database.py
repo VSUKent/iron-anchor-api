@@ -30,9 +30,17 @@ class SupabaseDatabase:
 
     @staticmethod
     def _data(response):
-        return response.data or []
+        rows = response.data or []
+        if isinstance(rows, list):
+            return [{key: value for key, value in row.items() if key != "id"} if isinstance(row, dict) else row for row in rows]
+        return rows
 
     def select(self, table, filters=None, columns="*", limit=20, offset=0, order=None):
+        if columns == "*":
+            from .registry import TABLES
+            spec = TABLES.get(table)
+            if spec:
+                columns = ",".join(spec.read_columns)
         query = self.client.table(table).select(columns)
         query = self._filters(query, filters)
         if order:
@@ -41,6 +49,23 @@ class SupabaseDatabase:
         start = max(int(offset), 0)
         count = min(max(int(limit), 1), 100)
         return self._data(query.range(start, start + count - 1).execute())
+
+    def count(self, table, filters=None):
+        query = self.client.table(table).select("*", count="exact", head=True)
+        query = self._filters(query, filters)
+        return query.execute().count or 0
+
+    def rpc(self, name, params):
+        return self.client.rpc(name, params).execute().data
+
+    def sync_upsert(self, table, pk, insert_columns, update_columns, rows):
+        return self.rpc("sync_merge_rows", {
+            "_table_name": table,
+            "_pk_column": pk,
+            "_insert_columns": insert_columns,
+            "_update_columns": update_columns,
+            "_rows": rows,
+        })
 
     def insert(self, table, rows, conflict=None):
         query = self.client.table(table)

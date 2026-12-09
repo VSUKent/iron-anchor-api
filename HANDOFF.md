@@ -34,7 +34,9 @@ The API uses the standard envelope:
 
 ## Security and operational facts
 
-- Mutations require bearer authentication and `Idempotency-Key`.
+- Feature mutations require bearer authentication and `Idempotency-Key`, except the system-administrator role revoke route documented below.
+- Generic `/api/sync/<table>` writes do not use `Idempotency-Key`. They identify rows by table-specific UUID and use `updated_at` last-write-wins behavior.
+- Role revoke `DELETE /api/admin/users/<user_uuid>/roles/<role>` does not require `Idempotency-Key`. Repeating it is safe: the first request archives matching live role rows; later requests find no live rows and update nothing, returning `IA-003` with an empty data list.
 - Browser requests with `Origin` require the web proxy key only on Vercel.
 - CORS is granted only for exact `CORS_ORIGINS` entries.
 - Native clients do not require the browser proxy key but must pass bearer authentication and role checks.
@@ -58,7 +60,7 @@ Required or used variables:
 - `PORT`
 - `VERCEL_ENV`
 
-Before a later API milestone, update `.env.example` to include every required variable and distinguish local-only, Vercel-only, and secret variables.
+The current `.env.example` lists all API variables used by this implementation. Future secrets or provider integrations must be documented before use.
 
 ## Existing tests
 
@@ -84,7 +86,7 @@ Tests cover the Flask/FakeDB behavior and route registration, but do not prove l
 - Owner listing PATCH accepts a broad status field and does not restrict it to `draft|active`; moderation statuses are only intended for moderator routes.
 - Favorite and alert feature routes do not apply the active-parent checks that generic sync validation applies.
 - Report feature creation does not verify that a listing is active before inserting a report.
-- Role revocation lacks an idempotency key; role assignment and reference policy require one.
+- Role revocation lacks an idempotency key, but repeating it is soft-delete-safe: only live matching rows are archived; later calls find none. Role assignment still requires an idempotency key.
 - Real live-Supabase and migration tests are missing.
 - Public and private route behavior must be retained when Android calls native endpoints directly.
 - The migration must be deployed after the schema snapshot and before sync deployment.

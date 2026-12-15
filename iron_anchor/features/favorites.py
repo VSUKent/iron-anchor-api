@@ -26,6 +26,10 @@ def post_favorites():
  if not rows or any(not x.get("listing_uuid") for x in rows):return respond("VALIDATION",status=400)
  try:
   db=get_db(); prepared=[]
+  target_ids={str(item["listing_uuid"]) for item in rows}
+  active_rows=db.select("listings",{"listing_uuid":"in.("+",".join(sorted(target_ids))+")","status":"eq.active","archived_at":"is.null"},"listing_uuid",limit=len(target_ids))
+  active_ids={str(row.get("listing_uuid")) for row in active_rows}
+  if target_ids-active_ids:return respond("VALIDATION",status=400,message="Favorites require existing active listings.")
   for item in rows:
    lid=str(item["listing_uuid"]); fid=resource_uuid(g.user_uuid,"favorite:"+lid,"favorite_uuid")
    if not fid:return respond("VALIDATION",status=400)
@@ -59,11 +63,15 @@ def post_alerts():
  p=payload(); batch=items(p)
  if not batch or any(not x.get("barangay_uuid") for x in batch):return respond("VALIDATION",status=400)
  try:
-  prepared=[]
+  db=get_db(); prepared=[]
+  target_ids={str(item["barangay_uuid"]) for item in batch}
+  active_rows=db.select("barangays",{"barangay_uuid":"in.("+",".join(sorted(target_ids))+")","is_active":"eq.true","archived_at":"is.null"},"barangay_uuid",limit=len(target_ids))
+  active_ids={str(row.get("barangay_uuid")) for row in active_rows}
+  if target_ids-active_ids:return respond("VALIDATION",status=400,message="Alerts require existing active barangays.")
   for item in batch:
    bid=str(item["barangay_uuid"])
    prepared.append({"barangay_alert_uuid":resource_uuid(g.user_uuid,"alert:"+bid,"barangay_alert_uuid"),"user_uuid":g.user_uuid,"barangay_uuid":bid,"is_enabled":bool(item.get("is_enabled",True))})
-  rows=get_db().insert("barangay_alerts",prepared,"barangay_alert_uuid")
+  rows=db.insert("barangay_alerts",prepared,"barangay_alert_uuid")
   return respond("CREATED",rows or prepared,201)
  except Exception:log.exception("Alert batch write failed");return respond("UPSTREAM_ERROR",status=502)
 

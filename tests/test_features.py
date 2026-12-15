@@ -130,3 +130,89 @@ def test_closed_inquiry_rejects_new_messages(feature_client):
                            json={"body": "Should be rejected"})
     assert response.status_code == 409
     assert response.json["feedback"]["opCode"] == "IA-409"
+
+
+def test_owner_patch_rejects_moderation_statuses_and_incomplete_active(feature_client):
+    client, db = feature_client
+    lid = "00000000-0000-4000-8000-000000000060"
+    db.tables["listings"] = [{
+        "listing_uuid": lid,
+        "owner_uuid": ACTOR,
+        "title": "Draft Parcel",
+        "transaction_type": "sale",
+        "price": 500000,
+        "area_value": 1.0,
+        "area_unit": "hectare",
+        "barangay_uuid": "00000000-0000-4000-8000-000000000021",
+        "land_type_uuid": "00000000-0000-4000-8000-000000000022",
+        "public_latitude": 10.678,
+        "public_longitude": 124.801,
+        "status": "draft",
+        "archived_at": None,
+    }]
+    headers = {"Authorization": "Bearer user-token", "Idempotency-Key": "owner-status-check"}
+    # Moderation status must be rejected for owner PATCH
+    assert client.patch(f"/api/listings/{lid}", headers=headers, json={"status": "hidden"}).status_code == 400
+    # Active transition without photos must be rejected with 400
+    assert client.patch(f"/api/listings/{lid}", headers=headers, json={"status": "active"}).status_code == 400
+    # With a photo present, active transition succeeds
+    db.tables["listing_photos"] = [{"listing_photo_uuid": "00000000-0000-4000-8000-000000000061", "listing_uuid": lid, "archived_at": None}]
+    assert client.patch(f"/api/listings/{lid}", headers=headers, json={"status": "active"}).status_code == 200
+
+
+def test_favorites_alerts_and_reports_require_active_parents(feature_client):
+    client, db = feature_client
+    active_lid = "00000000-0000-4000-8000-000000000070"
+    draft_lid = "00000000-0000-4000-8000-000000000071"
+    active_bid = "00000000-0000-4000-8000-000000000072"
+    inactive_bid = "00000000-0000-4000-8000-000000000073"
+    db.tables["listings"] = [
+        {"listing_uuid": active_lid, "status": "active", "archived_at": None},
+        {"listing_uuid": draft_lid, "status": "draft", "archived_at": None},
+    ]
+    db.tables["barangays"] = [
+        {"barangay_uuid": active_bid, "is_active": True, "archived_at": None},
+        {"barangay_uuid": inactive_bid, "is_active": False, "archived_at": None},
+    ]
+    headers = {"Authorization": "Bearer user-token", "Idempotency-Key": "parent-validation"}
+
+    assert client.post("/api/favorites", headers=headers, json={"items": [{"listing_uuid": draft_lid}]}).status_code == 400
+    assert client.post("/api/favorites", headers=headers, json={"items": [{"listing_uuid": active_lid}]}).status_code == 201
+
+    assert client.post("/api/alerts", headers=headers, json={"items": [{"barangay_uuid": inactive_bid}]}).status_code == 400
+    assert client.post("/api/alerts", headers=headers, json={"items": [{"barangay_uuid": active_bid}]}).status_code == 201
+
+    assert client.post("/api/reports", headers=headers, json={"listing_uuid": draft_lid, "reason": "Spam"}).status_code == 400
+    assert client.post("/api/reports", headers=headers, json={"listing_uuid": active_lid, "reason": "Spam"}).status_code == 201
+
+
+def test_listings_combined_price_area_and_q_filters(feature_client):
+    client, db = feature_client
+    captured = {}
+    orig_select = db.select
+
+    def spy_select(table, filters=None, *a, **kw):
+        if table == "public_listing_search":
+            captured.update(filters or {})
+        return orig_select(table, filters, *a, **kw)
+
+    db.select = spy_select
+    res = client.get("/api/listings?q=Coconut&min_price=100000&max_price=2000000&min_area=1&max_area=5")
+    assert res.status_code == 200
+    assert captured.get("title") == "ilike.*Coconut*"
+    assert "price.gte.100000" in captured.get("and", "")
+    assert "price.lte.2000000" in captured.get("and", "")
+    assert "area_value.gte.1" in captured.get("and", "")
+    assert "area_value.lte.5" in captured.get("and", "")
+
+
+def test_supabase_jwt_verification_fallback(monkeypatch, feature_client):
+    client, db = feature_client
+    import iron_anchor.auth as auth_mod
+
+    monkeypatch.setattr(auth_mod, "_verify_supabase_jwt", lambda tok: ACTOR if tok == "eyJ.real.jwt" else None)
+    db.tables["profiles"] = [{"profile_uuid": "00000000-0000-4000-8000-000000000099", "user_uuid": ACTOR, "display_name": "JWT User", "archived_at": None}]
+    res = client.get("/api/profile", headers={"Authorization": "Bearer eyJ.real.jwt"})
+    assert res.status_code == 200
+    assert res.json["data"]["display_name"] == "JWT User"
+

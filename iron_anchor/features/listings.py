@@ -70,11 +70,21 @@ def patch_listing(listing_uuid):
  p=payload()
  allowed={"barangay_uuid","land_type_uuid","title","transaction_type","price","price_period","area_value","area_unit","public_latitude","public_longitude","status"}
  if not p or set(p)-allowed:return respond("VALIDATION",status=400)
+ if "status" in p and p["status"] not in ("draft","active"):
+  return respond("VALIDATION",status=400,message="Owners may only set status to draft or active.")
  db=get_db()
  try:
   filters={"listing_uuid":"eq."+listing_uuid,"owner_uuid":"eq."+g.user_uuid,"archived_at":"is.null"}
   current=db.select("listings",filters,limit=1)
   if not current:return respond("NOT_FOUND",status=404)
+  merged={**current[0],**p}
+  if merged.get("status")=="active":
+   required=("barangay_uuid","land_type_uuid","title","transaction_type","price","area_value","area_unit","public_latitude","public_longitude")
+   if any(merged.get(f) is None or (isinstance(merged.get(f),str) and not merged.get(f).strip()) for f in required):
+    return respond("VALIDATION",status=400,message="Active listings require complete core fields and a public map pin.")
+   photos=db.select("listing_photos",{"listing_uuid":"eq."+listing_uuid,"archived_at":"is.null"},"listing_photo_uuid",limit=1)
+   if not photos:
+    return respond("VALIDATION",status=400,message="Active listings require at least one photo.")
   if all(current[0].get(k)==v for k,v in p.items()):return respond("OK",current[0])
   p=touch(p)
   rows=db.update("listings",filters,p)

@@ -29,7 +29,23 @@ def listings(args, limit, offset):
             filters[column] = "lte." + upper
     if and_parts:
         filters["and"] = "(" + ",".join(and_parts) + ")"
-    return get_db().select("public_listing_search", filters, PUBLIC_COLS, limit, offset, "published_at.desc")
+    rows = get_db().select("public_listing_search", filters, PUBLIC_COLS, limit, offset, "published_at.desc")
+    ids = [row.get("listing_uuid") for row in rows if row.get("listing_uuid")]
+    if ids:
+        photos = get_db().select(
+            "public_listing_photos",
+            {"listing_uuid": "in.(" + ",".join(ids) + ")"},
+            "listing_photo_uuid,listing_uuid,storage_path,display_order",
+            limit=max(len(ids) * 10, 50),
+            offset=0,
+            order="display_order.asc",
+        )
+        by_listing = {}
+        for photo in photos:
+            by_listing.setdefault(photo.get("listing_uuid"), []).append(photo)
+        for row in rows:
+            row["photos"] = by_listing.get(row.get("listing_uuid"), [])
+    return rows
 
 
 def _validate_active_listing_fields(data, photo_count):

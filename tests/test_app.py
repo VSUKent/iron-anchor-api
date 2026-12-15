@@ -27,7 +27,7 @@ class FakeDB:
   rows=list(self.tables.get(table,[]))
   if filters:rows=[row for row in rows if all(self._matches(row,key,value) for key,value in filters.items())]
   if order:
-   column,_,direction=order.partition(".");rows.sort(key=lambda row:row.get(column) or "",reverse=direction.lower()=="desc")
+   column,_,direction=order.partition(".");rows.sort(key=lambda row:(row.get(column) is None, row.get(column) if row.get(column) is not None else ""),reverse=direction.lower()=="desc")
   return rows[offset:offset+limit]
  def count(self,table,filters=None):return len(self.select(table,filters,limit=100000))
  def rpc(self,name,params=None):
@@ -75,8 +75,20 @@ def test_health_has_standard_envelope(client):
 def test_public_list_is_paginated_and_uses_public_view(client):
  c,db=client; r=c.get("/api/listings?limit=15&offset=10")
  assert r.status_code==200 and r.json["data"][0]["title"]=="Farm"
+ assert r.json["data"][0]["photos"]==[]
  assert db.calls[0][3:]==(15,10)
  assert db.calls[0][2]=={}
+
+def test_public_list_attaches_ordered_photos(client):
+ c,db=client
+ db.tables["public_listing_photos"]=[
+  {"listing_photo_uuid":"p2","listing_uuid":"abc","storage_path":"abc/2.jpg","display_order":1},
+  {"listing_photo_uuid":"p1","listing_uuid":"abc","storage_path":"abc/1.jpg","display_order":0},
+  {"listing_photo_uuid":"p3","listing_uuid":"other","storage_path":"other/1.jpg","display_order":0},
+ ]
+ r=c.get("/api/listings")
+ assert r.status_code==200
+ assert [p["storage_path"] for p in r.json["data"][0]["photos"]]==["abc/1.jpg","abc/2.jpg"]
 
 def test_guest_can_read_public_detail(client):
  c,_=client; r=c.get("/api/listings/abc")
